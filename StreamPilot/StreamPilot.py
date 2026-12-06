@@ -52,8 +52,6 @@ def run_yt_dlp(url, extra_args):
         "--force-ipv4",
         "--impersonate",
         "chrome",
-        "--extractor-args",
-        "youtube:player_client=visionos",
         *extra_args,
         url,
     ]

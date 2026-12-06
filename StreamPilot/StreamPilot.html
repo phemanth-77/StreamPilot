@@ -134,19 +134,39 @@
     .files a, .text-link { color: #b8a1ff; }
     .empty { color: var(--muted); padding: 18px 12px; }
     .text-link:hover, .files a:hover { color: var(--mint); }
-    @media (max-width: 740px) {
-      main { margin-top: 14px; }
+    @media (max-width: 900px) {
+      main { width: min(100% - 32px, 720px); margin-top: 20px; }
       .layout { grid-template-columns: 1fr; gap: 18px; }
       .preview { grid-row: 1; }
-      .tabs { overflow-x: auto; }
-      .tab { white-space: nowrap; padding: 9px 11px; }
-      .format-table td { padding: 8px 5px; }
-      .download-button { padding: 8px 4px; font-size: 14px; }
+      .preview-frame { min-height: 0; }
+      .format-table td { padding: 9px 7px; }
     }
-    @media (max-width: 480px) {
-      .url-form { flex-direction: column; }
-      .trim-form { grid-template-columns: 1fr; }
+    @media (max-width: 600px) {
+      main { width: calc(100% - 24px); margin-top: 12px; }
+      .brand { margin-bottom: 16px; }
+      .url-form { flex-direction: column; gap: 9px; margin-bottom: 16px; padding: 10px; }
+      #url { width: 100%; min-height: 48px; }
+      #lookupButton { width: 100%; min-height: 48px; }
+      .layout { gap: 14px; }
+      .preview { padding: 12px; }
+      .preview-title { font-size: 17px; }
+      .preview-meta { font-size: 14px; overflow-wrap: anywhere; }
+      .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 8px; }
+      .tab { min-width: 0; padding: 9px 6px; font-size: 12px; white-space: normal; line-height: 1.25; }
+      .tab:last-child { grid-column: 1 / -1; }
+      .group-title { padding: 11px 10px; font-size: 15px; }
+      .format-table { table-layout: fixed; }
+      .format-table td { padding: 8px 4px; font-size: 13px; overflow-wrap: anywhere; }
       .format-table td:first-child { width: 38%; }
+      .format-table td:nth-child(2) { width: 24%; white-space: normal; }
+      .format-table td:last-child { width: 38%; }
+      .format-code { font-size: 10px; }
+      .download-button { padding: 8px 4px; font-size: 12px; }
+      .tools-panel { padding: 14px; }
+      .trim-form { grid-template-columns: 1fr; }
+      .trim-form input { width: 100%; }
+      .subtitle-row { align-items: flex-start; flex-wrap: wrap; }
+      .status { padding-inline: 10px; overflow-wrap: anywhere; }
     }
   </style>
 </head>
