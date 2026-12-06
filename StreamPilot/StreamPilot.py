@@ -35,7 +35,16 @@ def read_json(handler):
 
 
 def run_yt_dlp(url, extra_args):
-    command = [sys.executable, "-m", "yt_dlp", "--no-progress", *extra_args, url]
+    command = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--no-progress",
+        "--extractor-args",
+        "youtube:player_client=visionos",
+        *extra_args,
+        url,
+    ]
     return subprocess.run(
         command,
         cwd=str(ROOT),
