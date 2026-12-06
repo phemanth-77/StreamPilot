@@ -55,7 +55,7 @@ def yt_dlp_error(output):
 
 
 def run_yt_dlp(url, extra_args):
-    command = [
+    command_prefix = [
         sys.executable,
         "-m",
         "yt_dlp",
@@ -66,23 +66,34 @@ def run_yt_dlp(url, extra_args):
     ]
     proxy = os.environ.get("YTDLP_PROXY", "").strip()
     host = (urlparse(url).hostname or "").lower()
-    if proxy and (
+    is_youtube = (
         host == "youtu.be"
         or host.endswith(".youtube.com")
         or host == "youtube.com"
         or host.endswith(".youtube-nocookie.com")
-    ):
-        command.extend(["--proxy", proxy])
-    command.extend([*extra_args, url])
-    return subprocess.run(
-        command,
-        cwd=str(ROOT),
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        timeout=600,
-        check=False,
     )
+    if proxy and is_youtube:
+        command_prefix.extend(["--proxy", proxy])
+
+    def run(player_client=None):
+        command = command_prefix.copy()
+        if player_client:
+            command.extend(["--extractor-args", f"youtube:player_client={player_client}"])
+        command.extend([*extra_args, url])
+        return subprocess.run(
+            command,
+            cwd=str(ROOT),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=600,
+            check=False,
+        )
+
+    result = run()
+    if result.returncode and is_youtube and "Failed to extract any player response" in result.stdout:
+        result = run("android")
+    return result
 
 
 def validate_url(url):

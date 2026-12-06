@@ -11,3 +11,6 @@ directly.
 Keep proxy credentials in the hosting provider's secret environment settings.
 Do not add them to this repository. Error responses redact the configured
 proxy URL and credentials.
+
+If yt-dlp's default YouTube player clients return no player response, the
+backend retries extraction with the Android player client.
