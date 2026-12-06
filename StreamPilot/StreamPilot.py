@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,21 @@ def extraction_error_category(output):
     if "requested format is not available" in output:
         return "format_unavailable"
     return "other"
+
+
+def sanitized_error_detail(output, url):
+    output = yt_dlp_error(output or "")
+    output = output.replace(url, "[requested URL]")
+    output = re.sub(r"https?://[^\s\"'<>]+", "[URL]", output)
+    output = re.sub(
+        r"(?im)\b(authorization|cookie|set-cookie)\s*:\s*[^\r\n]*",
+        r"\1: [redacted]",
+        output,
+    )
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    error_lines = [line for line in lines if "error:" in line.lower()]
+    detail = error_lines[-1] if error_lines else (lines[-1] if lines else "")
+    return detail[-500:]
 
 
 def add_cors_headers(handler):
@@ -148,6 +164,7 @@ def run_yt_dlp(url, extra_args, request_id):
             **attempt_fields,
             duration_ms=round((time.monotonic() - attempt_started) * 1000),
             error_category=None if succeeded else extraction_error_category(result.stdout or ""),
+            error_detail=None if succeeded else sanitized_error_detail(result.stdout, url),
         )
         return result
 
@@ -165,6 +182,7 @@ def run_yt_dlp(url, extra_args, request_id):
         duration_ms=round((time.monotonic() - extraction_started) * 1000),
         status="success" if succeeded else "failure",
         error_category=None if succeeded else extraction_error_category(result.stdout or ""),
+        error_detail=None if succeeded else sanitized_error_detail(result.stdout, url),
     )
     return result
 

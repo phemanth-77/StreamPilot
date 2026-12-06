@@ -36,7 +36,11 @@ class BackendLoggingTests(unittest.TestCase):
         failed = subprocess.CompletedProcess(
             args=[],
             returncode=1,
-            stdout="ERROR: Failed to extract any player response",
+            stdout=(
+                "ERROR: Failed to extract any player response "
+                "at https://youtube.com/watch?v=private-id "
+                "Authorization: Bearer secret-token"
+            ),
         )
         with patch.dict(backend.os.environ, {"YTDLP_PROXY": proxy}):
             with patch.object(backend.subprocess, "run", side_effect=[failed, failed]) as run:
@@ -60,8 +64,17 @@ class BackendLoggingTests(unittest.TestCase):
         self.assertTrue(events[-1]["proxy_used"])
 
         log_output = "\n".join(record.getMessage() for record in captured.records)
-        for sensitive_value in (proxy, "secret-user", "secret-password", "proxy.example", "private-id"):
+        for sensitive_value in (
+            proxy,
+            "secret-user",
+            "secret-password",
+            "proxy.example",
+            "private-id",
+            "secret-token",
+        ):
             self.assertNotIn(sensitive_value, log_output)
+        failed_event = next(event for event in events if event["event"] == "primary_extraction_failed")
+        self.assertIn("player response", failed_event["error_detail"])
 
     def test_timeout_is_logged_without_command_arguments(self):
         proxy = "http://secret-user:secret-password@proxy.example:1234"
