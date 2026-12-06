@@ -5,3 +5,6 @@ services:
     plan: free
     buildCommand: pip install --no-deps .
     startCommand: python StreamPilot/StreamPilot.py
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
