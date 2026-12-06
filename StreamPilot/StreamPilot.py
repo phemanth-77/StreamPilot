@@ -19,6 +19,7 @@ import yt_dlp
 
 ROOT = Path(__file__).resolve().parents[1]
 UI_DIR = Path(__file__).resolve().parent
+POT_PROVIDER_HOME = ROOT / "bgutil-ytdlp-pot-provider" / "server"
 DOWNLOAD_DIR = UI_DIR / "downloads"
 DOWNLOAD_DIR.mkdir(exist_ok=True)
 WEB_ORIGIN = os.environ.get("WEB_ORIGIN", "https://streampilot-eosin.vercel.app")
@@ -92,6 +93,11 @@ def sanitized_error_detail(output, url):
         r"\1: [redacted]",
         output,
     )
+    output = re.sub(
+        r"(?i)\b(po[_ -]?token|pot)\s*[:=]\s*[^,\s]+",
+        r"\1=[redacted]",
+        output,
+    )
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     error_lines = [line for line in lines if "error:" in line.lower()]
     detail = error_lines[-1] if error_lines else (lines[-1] if lines else "")
@@ -127,6 +133,8 @@ def sanitized_verbose_diagnostics(output, url):
     for line in output.splitlines():
         lowered = line.lower()
         if any(marker in lowered for marker in sensitive_markers):
+            continue
+        if re.search(r"\b(po[_ -]?token|pot)\s*[:=]\s*\S+", lowered):
             continue
         if not any(marker in lowered for marker in relevant_markers):
             continue
@@ -197,12 +205,18 @@ def run_yt_dlp(url, extra_args, request_id):
         command_prefix.extend(["--proxy", proxy])
 
     def run(player_client=None):
-        attempt = "android_fallback" if player_client else "primary_extraction"
+        attempt = {
+            "android": "android_fallback",
+            "mweb": "mweb_fallback",
+        }.get(player_client, "primary_extraction")
         attempt_started = time.monotonic()
         attempt_fields = {
             "request_id": request_id,
             "yt_dlp_version": YT_DLP_VERSION,
             "player_client": player_client or "default",
+            "pot_provider_script_available": is_youtube and (
+                POT_PROVIDER_HOME / "src" / "generate_once.ts"
+            ).is_file(),
             "proxy_configured": bool(proxy),
             "proxy_used": bool(proxy and is_youtube),
         }
@@ -210,6 +224,13 @@ def run_yt_dlp(url, extra_args, request_id):
         command = command_prefix.copy()
         if player_client:
             command.extend(["--extractor-args", f"youtube:player_client={player_client}"])
+        if is_youtube:
+            command.extend([
+                "--extractor-args",
+                f"youtubepot-bgutilscript:server_home={POT_PROVIDER_HOME}",
+            ])
+        if player_client == "mweb":
+            command.extend(["--remote-components", "ejs:github"])
         command.extend([*extra_args, url])
         try:
             result = subprocess.run(
@@ -247,8 +268,17 @@ def run_yt_dlp(url, extra_args, request_id):
         return result
 
     result = run()
-    if result.returncode and is_youtube and "Failed to extract any player response" in (result.stdout or ""):
+    if (
+        result.returncode
+        and is_youtube
+        and "Failed to extract any player response" in (result.stdout or "")
+    ):
         result = run("android")
+        if (
+            result.returncode
+            and "Failed to extract any player response" in (result.stdout or "")
+        ):
+            result = run("mweb")
     succeeded = result.returncode == 0
     log_event(
         logging.INFO if succeeded else logging.ERROR,

@@ -3,7 +3,13 @@ services:
     name: streampilot-backend
     runtime: python
     plan: free
-    buildCommand: pip install '.[default,deno,curl-cffi]'
+    buildCommand: >-
+      pip install '.[default,deno,curl-cffi]' -r StreamPilot/requirements-render.txt &&
+      git clone --depth 1 --single-branch --branch 2.0.2
+      https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git
+      bgutil-ytdlp-pot-provider &&
+      cd bgutil-ytdlp-pot-provider/server &&
+      deno install --allow-scripts=npm:canvas --frozen
     startCommand: python StreamPilot/StreamPilot.py
     envVars:
       - key: HOST

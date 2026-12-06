@@ -38,7 +38,7 @@ class BackendLoggingTests(unittest.TestCase):
         self.assertNotIn("android_fallback_started", event_names)
         self.assertEqual(events[-1]["status"], "success")
 
-    def test_android_retry_logs_sanitized_attempt_details(self):
+    def test_android_and_mweb_retries_log_sanitized_attempt_details(self):
         proxy = "http://secret-user:secret-password@proxy.example:1234"
         failed = subprocess.CompletedProcess(
             args=[],
@@ -55,11 +55,13 @@ class BackendLoggingTests(unittest.TestCase):
                     "[debug] Proxy map: https://proxy-user:proxy-password@proxy.example:1234",
                     "[debug] Request headers: Authorization: Bearer secret-token",
                     "[debug] HTTP Error 403 for https://youtube.com/watch?v=private-id&token=secret",
+                    "[debug] [youtube] Retrieved a gvs PO Token for mweb client",
+                    "[debug] [youtube] Generated POT: secret-po-token",
                 ]
             ),
         )
         with patch.dict(backend.os.environ, {"YTDLP_PROXY": proxy}):
-            with patch.object(backend.subprocess, "run", side_effect=[failed, failed]) as run:
+            with patch.object(backend.subprocess, "run", side_effect=[failed, failed, failed]) as run:
                 with self.assertLogs(backend.LOGGER, level="INFO") as captured:
                     result = backend.run_yt_dlp(
                         "https://www.youtube.com/watch?v=private-id",
@@ -70,14 +72,32 @@ class BackendLoggingTests(unittest.TestCase):
         events = [json.loads(record.getMessage()) for record in captured.records]
         event_names = [event["event"] for event in events]
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 3)
         self.assertIn("primary_extraction_failed", event_names)
         self.assertIn("android_fallback_started", event_names)
         self.assertIn("android_fallback_failed", event_names)
+        self.assertIn("mweb_fallback_started", event_names)
+        self.assertIn("mweb_fallback_failed", event_names)
         primary_start = next(event for event in events if event["event"] == "primary_extraction_started")
         android_start = next(event for event in events if event["event"] == "android_fallback_started")
+        mweb_start = next(event for event in events if event["event"] == "mweb_fallback_started")
         self.assertEqual(primary_start["player_client"], "default")
         self.assertEqual(android_start["player_client"], "android")
+        self.assertEqual(mweb_start["player_client"], "mweb")
+        self.assertTrue(
+            any(
+                "youtubepot-bgutilscript:server_home=" in argument
+                for argument in run.call_args_list[2].args[0]
+            )
+        )
+        self.assertTrue(
+            any(
+                "youtube:player_client=mweb" in argument
+                for argument in run.call_args_list[2].args[0]
+            )
+        )
+        self.assertIn("--remote-components", run.call_args_list[2].args[0])
+        self.assertIn("ejs:github", run.call_args_list[2].args[0])
         self.assertEqual(events[-1]["status"], "failure")
         self.assertEqual(events[-1]["error_category"], "http_403")
         self.assertTrue(events[-1]["proxy_configured"])
@@ -95,11 +115,18 @@ class BackendLoggingTests(unittest.TestCase):
             "proxy-user",
             "proxy-password",
             "token=secret",
+            "secret-po-token",
             "https://www.youtube.com/watch",
         ):
             self.assertNotIn(sensitive_value, log_output)
         failed_event = next(event for event in events if event["event"] == "primary_extraction_failed")
         self.assertIn("Failed to extract any player response", failed_event["error_detail"])
+        self.assertTrue(
+            any(
+                "Retrieved a gvs PO Token for mweb client" in line
+                for line in failed_event["verbose_diagnostics"]
+            )
+        )
         self.assertTrue(
             any("youtubei.googleapis.com/[redacted]" in line for line in failed_event["verbose_diagnostics"])
         )
