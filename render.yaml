@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: streampilot-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install --no-deps .
+    startCommand: python StreamPilot/StreamPilot.py

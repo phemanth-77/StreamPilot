@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "StreamPilot",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://streampilot-backend.onrender.com/api/:path*"
+    },
+    {
+      "source": "/files/:path*",
+      "destination": "https://streampilot-backend.onrender.com/files/:path*"
+    },
+    {
+      "source": "/",
+      "destination": "/StreamPilot.html"
+    }
+  ]
+}

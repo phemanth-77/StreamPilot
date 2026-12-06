@@ -1,0 +1,6 @@
+*
+!.vercelignore
+!vercel.json
+!StreamPilot
+!StreamPilot/StreamPilot.html
+StreamPilot/*.py

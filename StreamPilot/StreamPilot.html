@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StreamPilot</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #080d18;
+      --panel: #111a2b;
+      --panel-raised: #17233a;
+      --line: #263650;
+      --text: #edf3ff;
+      --muted: #9cacc6;
+      --accent: #8057e8;
+      --accent-hover: #9874f3;
+      --mint: #45d6bd;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(ellipse at 18% 0%, #38245b66 0, transparent 38%),
+        radial-gradient(ellipse at 100% 20%, #123c4a55 0, transparent 34%),
+        var(--page);
+      color: var(--text);
+      font: 16px/1.5 "Segoe UI", Arial, sans-serif;
+    }
+    main { width: min(1160px, calc(100% - 36px)); margin: 34px auto 60px; }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+    .brand-mark {
+      display: grid;
+      width: 42px;
+      height: 42px;
+      place-items: center;
+      border: 1px solid #b39aff66;
+      border-radius: 13px;
+      background: linear-gradient(140deg, #9872f2, #5c42b6);
+      color: white;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: -.5px;
+      box-shadow: 0 7px 20px #6844d344;
+    }
+    .brand-name { margin: 0; font-size: 22px; line-height: 1.15; letter-spacing: -.4px; }
+    .brand-tagline { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+    .url-form {
+      display: flex;
+      gap: 11px;
+      margin-bottom: 24px;
+      padding: 12px;
+      border: 1px solid #293852;
+      border-radius: 14px;
+      background: #10192acc;
+      box-shadow: 0 12px 35px #02061155;
+      backdrop-filter: blur(12px);
+    }
+    input, button { font: inherit; }
+    input {
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #0a1120;
+      color: var(--text);
+      padding: 11px 14px;
+      transition: border-color .18s, box-shadow .18s;
+    }
+    input::placeholder { color: #74839d; }
+    input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #8057e833; }
+    #url { flex: 1; }
+    button {
+      border: 1px solid #a68aff44;
+      border-radius: 9px;
+      padding: 10px 16px;
+      background: linear-gradient(135deg, var(--accent), #6240c4);
+      color: white;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 5px 16px #6844d333;
+      transition: transform .16s, filter .16s, box-shadow .16s;
+    }
+    button:hover { filter: brightness(1.13); transform: translateY(-1px); box-shadow: 0 8px 20px #6844d344; }
+    button:active { transform: translateY(0); }
+    button:disabled { opacity: .55; cursor: wait; }
+    .tabs { display: flex; gap: 8px; align-items: center; padding: 10px; border-bottom: 1px solid var(--line); background: #111a2b; }
+    .tab {
+      padding: 8px 10px;
+      color: var(--muted);
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      box-shadow: none;
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 14px;
+      white-space: nowrap;
+    }
+    .tab:hover { color: var(--text); background: #ffffff0a; transform: none; box-shadow: none; }
+    .tab.active { color: #e9deff; background: #8057e829; border-color: #9b7bf355; box-shadow: inset 0 0 18px #8057e811; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.18fr) minmax(300px, .82fr); gap: 24px; align-items: start; }
+    .left-panel { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: #0e1726dd; box-shadow: 0 18px 50px #02061155; }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+    .group-title { padding: 12px 14px; background: linear-gradient(90deg, #17243a, #121c2d); border-bottom: 1px solid var(--line); color: #e2eaff; font-weight: 700; font-size: 17px; }
+    #mediaTab .group-title:not(:first-child) { margin-top: 12px; border-top: 1px solid var(--line); }
+    .format-table { width: 100%; border-collapse: collapse; background: #101a2a; }
+    .format-table td { border-bottom: 1px solid #25334a; padding: 10px; text-align: center; vertical-align: middle; transition: background .15s; }
+    .format-table tr:hover td { background: #17243a; }
+    .format-table td:first-child { width: 34%; }
+    .format-table td:nth-child(2) { width: 25%; white-space: nowrap; }
+    .format-table td:last-child { width: 41%; }
+    .format-name { font-weight: 600; }
+    .format-code { display: inline-block; margin-top: 3px; padding: 1px 6px; border: 1px solid #42506a; border-radius: 5px; background: #1c2a40; color: #b9c9e2; font-size: 12px; }
+    .download-button { width: 100%; max-width: 190px; padding: 9px 12px; font-size: 15px; }
+    .preview { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #111a2bcc; text-align: center; box-shadow: 0 18px 50px #02061155; }
+    .preview-frame { display: grid; place-items: center; width: 100%; min-height: 190px; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid #34445e; border-radius: 10px; background: #070b13; box-shadow: 0 0 0 4px #1a2639, 0 10px 28px #0006; }
+    .preview-frame img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+    .placeholder { color: #7e8da6; padding: 20px; }
+    .preview-title { margin: 15px 0 6px; font-size: 19px; line-height: 1.4; }
+    .preview-meta { color: var(--muted); font-size: 16px; }
+    #duration { display: inline-block; margin-top: 10px; padding: 4px 10px; border: 1px solid #285247; border-radius: 99px; background: #12362f88; color: var(--mint); font-size: 13px; }
+    .status { min-height: 27px; padding: 10px 14px 0; color: var(--muted); }
+    .status.error { color: #ff9aa7; }
+    .tools-panel { padding: 18px; background: #101a2a; }
+    .tools-panel h2 { margin: 0 0 10px; font-size: 18px; color: #e2eaff; }
+    .tools-panel p { margin: 8px 0 14px; color: var(--muted); }
+    .subtitles { display: grid; gap: 8px; margin-top: 14px; }
+    .subtitle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #141f31; }
+    .trim-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+    .trim-form label { display: grid; gap: 5px; color: var(--muted); font-size: 14px; }
+    .files { display: grid; gap: 7px; margin: 12px 14px; }
+    .files a, .text-link { color: #b8a1ff; }
+    .empty { color: var(--muted); padding: 18px 12px; }
+    .text-link:hover, .files a:hover { color: var(--mint); }
+    @media (max-width: 740px) {
+      main { margin-top: 14px; }
+      .layout { grid-template-columns: 1fr; gap: 18px; }
+      .preview { grid-row: 1; }
+      .tabs { overflow-x: auto; }
+      .tab { white-space: nowrap; padding: 9px 11px; }
+      .format-table td { padding: 8px 5px; }
+      .download-button { padding: 8px 4px; font-size: 14px; }
+    }
+    @media (max-width: 480px) {
+      .url-form { flex-direction: column; }
+      .trim-form { grid-template-columns: 1fr; }
+      .format-table td:first-child { width: 38%; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="brand">
+      <div class="brand-mark" aria-hidden="true">SP</div>
+      <div>
+        <h1 class="brand-name">StreamPilot</h1>
+        <p class="brand-tagline">Your media, your way.</p>
+      </div>
+    </header>
+    <form id="lookupForm" class="url-form">
+      <input id="url" type="url" placeholder="Paste a video URL" required>
+      <button id="lookupButton" type="submit">Inspect</button>
+    </form>
+    <div class="layout">
+      <section class="left-panel">
+        <nav class="tabs" aria-label="Download options">
+          <button class="tab active" type="button" data-tab="media">🎥 Video / 🎵 Audio</button>
+          <button class="tab" type="button" data-tab="extras">▧ Thumbnail / CC Subtitles</button>
+          <button class="tab" type="button" data-tab="trim">✂ Trim</button>
+        </nav>
+        <div id="mediaTab" class="tab-content active">
+          <div class="group-title">♫ Audio</div>
+          <table class="format-table"><tbody id="audioRows"></tbody></table>
+          <div class="group-title">▣ Video (With Audio when available)</div>
+          <table class="format-table"><tbody id="videoRows"></tbody></table>
+        </div>
+        <div id="extrasTab" class="tab-content">
+          <div class="tools-panel">
+            <h2>Thumbnail</h2>
+            <div id="thumbnailTools" class="empty">Inspect a media URL to see its thumbnail.</div>
+            <h2 style="margin-top:22px">CC Subtitles</h2>
+            <div id="subtitleTools" class="empty">Subtitle tracks will appear here when available.</div>
+          </div>
+        </div>
+        <div id="trimTab" class="tab-content">
+          <div class="tools-panel">
+            <h2>Trim a section</h2>
+            <p>Enter the start and end time (HH:MM:SS). Trimming requires FFmpeg.</p>
+            <form id="trimForm" class="trim-form">
+              <label>Start time<input id="trimStart" type="text" placeholder="00:00:10" required></label>
+              <label>End time<input id="trimEnd" type="text" placeholder="00:00:30" required></label>
+              <button id="trimButton" type="submit">Download clip</button>
+            </form>
+          </div>
+        </div>
+        <div id="status" class="status" role="status"></div>
+        <div id="files" class="files"></div>
+      </section>
+      <aside class="preview">
+        <div class="preview-frame" id="previewFrame"><span class="placeholder">Video preview</span></div>
+        <h1 id="title" class="preview-title">Paste a URL to inspect media</h1>
+        <div id="uploader" class="preview-meta"></div>
+        <div id="duration" class="preview-meta"></div>
+      </aside>
+    </div>
+  </main>
+  <script>
+    const statusEl = document.getElementById("status");
+    const filesEl = document.getElementById("files");
+    let busy = false;
+
+    function setStatus(message, error=false) {
+      statusEl.textContent = message;
+      statusEl.className = error ? "status error" : "status";
+    }
+
+    function setBusy(value) {
+      busy = value;
+      for (const id of ["lookupButton", "trimButton"]) document.getElementById(id).disabled = value;
+      document.querySelectorAll(".download-button, .subtitle-button").forEach(button => button.disabled = value);
+    }
+
+    async function api(path, body) {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body)
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Request failed");
+      return data;
+    }
+
+    function formatSize(bytes) {
+      if (!bytes) return "Size unknown";
+      return `${(bytes / 1048576).toFixed(2)} MB`;
+    }
+
+    function formatDuration(seconds) {
+      if (!Number.isFinite(seconds)) return "";
+      const total = Math.floor(seconds);
+      return `Duration: ${String(Math.floor(total / 3600)).padStart(2, "0")}:${String(Math.floor(total % 3600 / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+    }
+
+    function addFormatRows(target, formats, mode) {
+      target.replaceChildren();
+      if (!formats.length) {
+        const row = target.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 3;
+        cell.className = "empty";
+        cell.textContent = "No matching formats found.";
+        return;
+      }
+
+      for (const format of formats) {
+        const row = target.insertRow();
+        const description = row.insertCell();
+        description.innerHTML = "";
+        const name = document.createElement("span");
+        name.className = "format-name";
+        name.textContent = mode === "audio"
+          ? `${Math.round(format.abr || 0)}k (${format.ext || "audio"})`
+          : (format.resolution || (format.height ? `${format.height}p` : format.format_note) || format.ext || "Video");
+        description.append(name);
+        const codec = document.createElement("span");
+        codec.className = "format-code";
+        codec.textContent = mode === "audio" ? (format.acodec || "") : `${format.ext || ""}${format.vcodec ? ` | ${format.vcodec}` : ""}`;
+        description.append(document.createElement("br"), codec);
+        row.insertCell().textContent = formatSize(format.filesize);
+        const action = row.insertCell();
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "download-button";
+        button.textContent = "⬇ Download";
+        button.addEventListener("click", () => download(mode, format.format_id, {
+          needs_audio: mode === "video" && (!format.acodec || format.acodec === "none")
+        }));
+        action.append(button);
+      }
+    }
+
+    function addMp3Row(target) {
+      const row = target.insertRow();
+      const description = row.insertCell();
+      description.textContent = "MP3 audio";
+      const codec = document.createElement("span");
+      codec.className = "format-code";
+      codec.textContent = "Convert to MP3";
+      description.append(document.createElement("br"), codec);
+      row.insertCell().textContent = "Size varies";
+      const action = row.insertCell();
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "download-button";
+      button.textContent = "⬇ Download";
+      button.addEventListener("click", () => download("audio"));
+      action.append(button);
+    }
+
+    async function download(mode, format="", extra={}) {
+      if (busy) return;
+      setBusy(true);
+      filesEl.replaceChildren();
+      setStatus(mode === "trim" ? "Preparing trimmed clip..." : mode === "subtitle" ? "Downloading subtitles..." : "Downloading...");
+      try {
+        const data = await api("/api/download", {
+          url: document.getElementById("url").value,
+          mode,
+          format,
+          ...extra
+        });
+        for (const file of data.files) {
+          const link = document.createElement("a");
+          link.href = file.url;
+          link.download = file.name;
+          link.textContent = `${file.name} (${formatSize(file.size)})`;
+          filesEl.append(link);
+        }
+        setStatus("Download ready.");
+      } catch (error) {
+        setStatus(error.message, true);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    document.getElementById("lookupForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (busy) return;
+      setBusy(true);
+      filesEl.replaceChildren();
+      setStatus("Inspecting media...");
+      try {
+        const data = await api("/api/info", {url: document.getElementById("url").value});
+        document.getElementById("title").textContent = data.title || "Untitled";
+        document.getElementById("uploader").textContent = data.uploader || "";
+        document.getElementById("duration").textContent = formatDuration(data.duration);
+
+        const frame = document.getElementById("previewFrame");
+        frame.replaceChildren();
+        if (data.thumbnail) {
+          const image = document.createElement("img");
+          image.src = data.thumbnail;
+          image.alt = `Thumbnail for ${data.title || "video"}`;
+          frame.append(image);
+          const thumbnailTools = document.getElementById("thumbnailTools");
+          thumbnailTools.replaceChildren();
+          const link = document.createElement("a");
+          link.className = "text-link";
+          link.href = data.thumbnail;
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.textContent = "Open thumbnail";
+          thumbnailTools.append(link);
+        } else {
+          frame.innerHTML = '<span class="placeholder">No thumbnail available</span>';
+          document.getElementById("thumbnailTools").textContent = "No thumbnail available.";
+        }
+
+        const formats = data.formats || [];
+        const audio = formats.filter(format => format.acodec && format.acodec !== "none" && (!format.vcodec || format.vcodec === "none"));
+        const video = formats.filter(format => format.vcodec && format.vcodec !== "none");
+        addFormatRows(document.getElementById("audioRows"), audio, "audio");
+        addMp3Row(document.getElementById("audioRows"));
+        addFormatRows(document.getElementById("videoRows"), video, "video");
+
+        const subtitleTools = document.getElementById("subtitleTools");
+        subtitleTools.replaceChildren();
+        const subtitles = Object.entries(data.subtitles || {});
+        if (!subtitles.length) {
+          subtitleTools.textContent = "No subtitles available for this media.";
+        } else {
+          const list = document.createElement("div");
+          list.className = "subtitles";
+          for (const [language, label] of subtitles) {
+            const item = document.createElement("div");
+            item.className = "subtitle-row";
+            const text = document.createElement("span");
+            text.textContent = `${label} (${language})`;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "subtitle-button";
+            button.textContent = "Download";
+            button.addEventListener("click", () => download("subtitle", "", {language}));
+            item.append(text, button);
+            list.append(item);
+          }
+          subtitleTools.append(list);
+        }
+        setStatus("Media details loaded.");
+      } catch (error) {
+        setStatus(error.message, true);
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    document.getElementById("trimForm").addEventListener("submit", event => {
+      event.preventDefault();
+      download("trim", "", {
+        start: document.getElementById("trimStart").value.trim(),
+        end: document.getElementById("trimEnd").value.trim()
+      });
+    });
+
+    document.querySelectorAll(".tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach(item => item.classList.toggle("active", item === tab));
+        document.querySelectorAll(".tab-content").forEach(item => item.classList.remove("active"));
+        document.getElementById(`${tab.dataset.tab}Tab`).classList.add("active");
+      });
+    });
+  </script>
+</body>
+</html>
