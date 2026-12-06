@@ -133,3 +133,6 @@ yt-dlp-plugins
 
 # Packages
 yt_dlp_ejs/
+
+.vercel
+.env*
