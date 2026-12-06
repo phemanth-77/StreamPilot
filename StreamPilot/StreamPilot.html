@@ -231,16 +231,19 @@
         body: JSON.stringify(body)
       };
       let response;
-      if (apiBase === null) {
+      if (window.location.origin === LOCAL_API_BASE) {
+        apiBase = "";
+        response = await fetch(`${apiBase}${path}`, options);
+      } else {
         try {
           response = await fetch(`${LOCAL_API_BASE}${path}`, options);
           apiBase = LOCAL_API_BASE;
         } catch (error) {
           if (!(error instanceof TypeError)) throw error;
+          response = await fetch(`${window.location.origin}${path}`, options);
           apiBase = "";
         }
       }
-      if (!response) response = await fetch(`${apiBase}${path}`, options);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Request failed");
       return data;
