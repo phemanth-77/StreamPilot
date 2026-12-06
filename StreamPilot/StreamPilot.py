@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 
 import json
+import logging
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
+
+import yt_dlp
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +21,32 @@ UI_DIR = Path(__file__).resolve().parent
 DOWNLOAD_DIR = UI_DIR / "downloads"
 DOWNLOAD_DIR.mkdir(exist_ok=True)
 WEB_ORIGIN = os.environ.get("WEB_ORIGIN", "https://streampilot-eosin.vercel.app")
+YT_DLP_VERSION = yt_dlp.version.__version__
+LOGGER = logging.getLogger("streampilot")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+
+def log_event(level, event, **fields):
+    LOGGER.log(level, json.dumps({"event": event, **fields}, sort_keys=True))
+
+
+def extraction_error_category(output):
+    output = output.lower()
+    if "failed to extract any player response" in output:
+        return "player_response_unavailable"
+    if "timed out" in output or "timeout" in output:
+        return "timeout"
+    if "http error 429" in output or "too many requests" in output:
+        return "rate_limited"
+    if "http error 403" in output or "403 forbidden" in output:
+        return "http_403"
+    if "proxy" in output and any(word in output for word in ("error", "failed", "unable")):
+        return "proxy_error"
+    if any(word in output for word in ("urlopen error", "connection error", "network is unreachable")):
+        return "network_error"
+    if "requested format is not available" in output:
+        return "format_unavailable"
+    return "other"
 
 
 def add_cors_headers(handler):
@@ -31,6 +62,9 @@ def json_response(handler, status, payload):
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(data)))
     handler.send_header("Cache-Control", "no-store")
+    request_id = getattr(handler, "request_id", None)
+    if request_id:
+        handler.send_header("X-Request-ID", request_id)
     add_cors_headers(handler)
     handler.end_headers()
     handler.wfile.write(data)
@@ -54,7 +88,8 @@ def yt_dlp_error(output):
     return output[-4000:]
 
 
-def run_yt_dlp(url, extra_args):
+def run_yt_dlp(url, extra_args, request_id):
+    extraction_started = time.monotonic()
     command_prefix = [
         sys.executable,
         "-m",
@@ -76,23 +111,61 @@ def run_yt_dlp(url, extra_args):
         command_prefix.extend(["--proxy", proxy])
 
     def run(player_client=None):
+        attempt = "android_fallback" if player_client else "primary_extraction"
+        attempt_started = time.monotonic()
+        attempt_fields = {
+            "request_id": request_id,
+            "yt_dlp_version": YT_DLP_VERSION,
+            "proxy_configured": bool(proxy),
+            "proxy_used": bool(proxy and is_youtube),
+        }
+        log_event(logging.INFO, f"{attempt}_started", **attempt_fields)
         command = command_prefix.copy()
         if player_client:
             command.extend(["--extractor-args", f"youtube:player_client={player_client}"])
         command.extend([*extra_args, url])
-        return subprocess.run(
-            command,
-            cwd=str(ROOT),
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=600,
-            check=False,
+        try:
+            result = subprocess.run(
+                command,
+                cwd=str(ROOT),
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=600,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            result = subprocess.CompletedProcess(
+                args=[],
+                returncode=124,
+                stdout="ERROR: yt-dlp extraction timed out",
+            )
+
+        succeeded = result.returncode == 0
+        log_event(
+            logging.INFO if succeeded else logging.ERROR,
+            f"{attempt}_{'succeeded' if succeeded else 'failed'}",
+            **attempt_fields,
+            duration_ms=round((time.monotonic() - attempt_started) * 1000),
+            error_category=None if succeeded else extraction_error_category(result.stdout or ""),
         )
+        return result
 
     result = run()
     if result.returncode and is_youtube and "Failed to extract any player response" in result.stdout:
         result = run("android")
+    succeeded = result.returncode == 0
+    log_event(
+        logging.INFO if succeeded else logging.ERROR,
+        "extraction_completed",
+        request_id=request_id,
+        yt_dlp_version=YT_DLP_VERSION,
+        proxy_configured=bool(proxy),
+        proxy_used=bool(proxy and is_youtube),
+        duration_ms=round((time.monotonic() - extraction_started) * 1000),
+        status="success" if succeeded else "failure",
+        error_category=None if succeeded else extraction_error_category(result.stdout or ""),
+    )
     return result
 
 
@@ -171,20 +244,35 @@ class Handler(BaseHTTPRequestHandler):
         json_response(self, 404, {"error": "Not found"})
 
     def do_POST(self):
+        self.request_id = uuid.uuid4().hex
+        log_event(
+            logging.INFO,
+            "request_received",
+            request_id=self.request_id,
+            endpoint=urlparse(self.path).path,
+            yt_dlp_version=YT_DLP_VERSION,
+            proxy_configured=bool(os.environ.get("YTDLP_PROXY", "").strip()),
+        )
         try:
             payload = read_json(self)
         except (json.JSONDecodeError, UnicodeDecodeError):
+            log_event(logging.ERROR, "request_rejected", request_id=self.request_id, error_category="invalid_json")
             json_response(self, 400, {"error": "Invalid JSON"})
             return
 
         url = str(payload.get("url", "")).strip()
         error = validate_url(url)
         if error:
+            log_event(logging.ERROR, "request_rejected", request_id=self.request_id, error_category="invalid_url")
             json_response(self, 400, {"error": error})
             return
 
         if self.path == "/api/info":
-            result = run_yt_dlp(url, ["--dump-single-json", "--no-warnings"])
+            result = run_yt_dlp(
+                url,
+                ["--dump-single-json", "--no-warnings"],
+                self.request_id,
+            )
             if result.returncode:
                 json_response(self, 400, {"error": yt_dlp_error(result.stdout)})
                 return
@@ -255,6 +343,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = run_yt_dlp(
                     url,
                     [*extra_args, "-o", str(temp_dir / "StreamPilot - %(title)s [%(id)s].%(ext)s")],
+                    self.request_id,
                 )
                 if result.returncode:
                     json_response(self, 400, {"error": yt_dlp_error(result.stdout)})
@@ -284,10 +373,12 @@ class Handler(BaseHTTPRequestHandler):
         json_response(self, 404, {"error": "Not found"})
 
     def log_message(self, format, *args):
-        sys.stderr.write("%s - %s\n" % (self.address_string(), format % args))
+        request_id = getattr(self, "request_id", "-")
+        sys.stderr.write("%s request_id=%s - %s\n" % (self.address_string(), request_id, format % args))
 
 
 if __name__ == "__main__":
+    log_event(logging.INFO, "yt_dlp_version_detected", yt_dlp_version=YT_DLP_VERSION)
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8787"))
     server = ThreadingHTTPServer((host, port), Handler)

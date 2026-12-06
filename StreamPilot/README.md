@@ -14,3 +14,11 @@ proxy URL and credentials.
 
 If yt-dlp's default YouTube player clients return no player response, the
 backend retries extraction with the Android player client.
+
+## Extraction diagnostics
+
+The backend writes structured extraction events to its standard logs. Events
+include a request ID, yt-dlp version, primary and Android attempt results,
+duration, proxy-configured/used booleans, and a sanitized error category.
+Request URLs, proxy URLs, credentials, cookies, and headers are not logged.
+The response includes the request ID in its `X-Request-ID` header.
