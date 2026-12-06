@@ -43,6 +43,17 @@ def read_json(handler):
     return json.loads(handler.rfile.read(length).decode("utf-8"))
 
 
+def yt_dlp_error(output):
+    proxy = os.environ.get("YTDLP_PROXY", "").strip()
+    if proxy:
+        output = output.replace(proxy, "[configured proxy]")
+        parsed_proxy = urlparse(proxy)
+        if parsed_proxy.username or parsed_proxy.password:
+            credentials = f"{parsed_proxy.username or ''}:{parsed_proxy.password or ''}@"
+            output = output.replace(credentials, "[redacted]@")
+    return output[-4000:]
+
+
 def run_yt_dlp(url, extra_args):
     command = [
         sys.executable,
@@ -52,9 +63,17 @@ def run_yt_dlp(url, extra_args):
         "--force-ipv4",
         "--impersonate",
         "chrome",
-        *extra_args,
-        url,
     ]
+    proxy = os.environ.get("YTDLP_PROXY", "").strip()
+    host = (urlparse(url).hostname or "").lower()
+    if proxy and (
+        host == "youtu.be"
+        or host.endswith(".youtube.com")
+        or host == "youtube.com"
+        or host.endswith(".youtube-nocookie.com")
+    ):
+        command.extend(["--proxy", proxy])
+    command.extend([*extra_args, url])
     return subprocess.run(
         command,
         cwd=str(ROOT),
@@ -156,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/info":
             result = run_yt_dlp(url, ["--dump-single-json", "--no-warnings"])
             if result.returncode:
-                json_response(self, 400, {"error": result.stdout[-4000:]})
+                json_response(self, 400, {"error": yt_dlp_error(result.stdout)})
                 return
             try:
                 info = json.loads(result.stdout)
@@ -227,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
                     [*extra_args, "-o", str(temp_dir / "StreamPilot - %(title)s [%(id)s].%(ext)s")],
                 )
                 if result.returncode:
-                    json_response(self, 400, {"error": result.stdout[-4000:]})
+                    json_response(self, 400, {"error": yt_dlp_error(result.stdout)})
                     return
 
                 files = [path for path in temp_dir.iterdir() if path.is_file()]
