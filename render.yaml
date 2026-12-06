@@ -3,7 +3,7 @@ services:
     name: streampilot-backend
     runtime: python
     plan: free
-    buildCommand: pip install '.[default,deno]'
+    buildCommand: pip install '.[default,deno,curl-cffi]'
     startCommand: python StreamPilot/StreamPilot.py
     envVars:
       - key: HOST
