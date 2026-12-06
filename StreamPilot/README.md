@@ -20,6 +20,7 @@ backend retries extraction with the Android player client.
 The backend writes structured extraction events to its standard logs. Events
 include a request ID, yt-dlp version, primary and Android attempt results,
 duration, proxy-configured/used booleans, and a sanitized error category and
-detail.
-Request URLs, proxy URLs, credentials, cookies, and headers are not logged.
-The response includes the request ID in its `X-Request-ID` header.
+detail. Bounded verbose diagnostics retain relevant player and network-stage
+lines while redacting URL paths and query strings and omitting proxy, cookie,
+and authentication-header lines. The response includes the request ID in its
+`X-Request-ID` header.

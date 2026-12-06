@@ -14,7 +14,12 @@ SPEC.loader.exec_module(backend)
 
 class BackendLoggingTests(unittest.TestCase):
     def test_primary_success_skips_android_fallback(self):
-        succeeded = subprocess.CompletedProcess(args=[], returncode=0, stdout="{}")
+        succeeded = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout='{"id": "public-id"}',
+            stderr="[debug] yt-dlp version test",
+        )
         with patch.object(backend.subprocess, "run", return_value=succeeded) as run:
             with self.assertLogs(backend.LOGGER, level="INFO") as captured:
                 result = backend.run_yt_dlp(
@@ -26,7 +31,9 @@ class BackendLoggingTests(unittest.TestCase):
         events = [json.loads(record.getMessage()) for record in captured.records]
         event_names = [event["event"] for event in events]
         self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)["id"], "public-id")
         self.assertEqual(run.call_count, 1)
+        self.assertIn("--verbose", run.call_args_list[0].args[0])
         self.assertIn("primary_extraction_succeeded", event_names)
         self.assertNotIn("android_fallback_started", event_names)
         self.assertEqual(events[-1]["status"], "success")
@@ -40,6 +47,15 @@ class BackendLoggingTests(unittest.TestCase):
                 "ERROR: Failed to extract any player response "
                 "at https://youtube.com/watch?v=private-id "
                 "Authorization: Bearer secret-token"
+            ),
+            stderr="\n".join(
+                [
+                    "[debug] [youtube] Extracting URL: https://www.youtube.com/watch?v=private-id",
+                    "[debug] Requesting https://youtubei.googleapis.com/youtubei/v1/player?key=secret-key",
+                    "[debug] Proxy map: https://proxy-user:proxy-password@proxy.example:1234",
+                    "[debug] Request headers: Authorization: Bearer secret-token",
+                    "[debug] HTTP Error 403 for https://youtube.com/watch?v=private-id&token=secret",
+                ]
             ),
         )
         with patch.dict(backend.os.environ, {"YTDLP_PROXY": proxy}):
@@ -58,8 +74,12 @@ class BackendLoggingTests(unittest.TestCase):
         self.assertIn("primary_extraction_failed", event_names)
         self.assertIn("android_fallback_started", event_names)
         self.assertIn("android_fallback_failed", event_names)
+        primary_start = next(event for event in events if event["event"] == "primary_extraction_started")
+        android_start = next(event for event in events if event["event"] == "android_fallback_started")
+        self.assertEqual(primary_start["player_client"], "default")
+        self.assertEqual(android_start["player_client"], "android")
         self.assertEqual(events[-1]["status"], "failure")
-        self.assertEqual(events[-1]["error_category"], "player_response_unavailable")
+        self.assertEqual(events[-1]["error_category"], "http_403")
         self.assertTrue(events[-1]["proxy_configured"])
         self.assertTrue(events[-1]["proxy_used"])
 
@@ -71,10 +91,18 @@ class BackendLoggingTests(unittest.TestCase):
             "proxy.example",
             "private-id",
             "secret-token",
+            "secret-key",
+            "proxy-user",
+            "proxy-password",
+            "token=secret",
+            "https://www.youtube.com/watch",
         ):
             self.assertNotIn(sensitive_value, log_output)
         failed_event = next(event for event in events if event["event"] == "primary_extraction_failed")
-        self.assertIn("player response", failed_event["error_detail"])
+        self.assertIn("Failed to extract any player response", failed_event["error_detail"])
+        self.assertTrue(
+            any("youtubei.googleapis.com/[redacted]" in line for line in failed_event["verbose_diagnostics"])
+        )
 
     def test_timeout_is_logged_without_command_arguments(self):
         proxy = "http://secret-user:secret-password@proxy.example:1234"

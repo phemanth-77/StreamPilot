@@ -12,7 +12,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import yt_dlp
 
@@ -33,8 +33,6 @@ def log_event(level, event, **fields):
 
 def extraction_error_category(output):
     output = output.lower()
-    if "failed to extract any player response" in output:
-        return "player_response_unavailable"
     if "timed out" in output or "timeout" in output:
         return "timeout"
     if "http error 429" in output or "too many requests" in output:
@@ -47,13 +45,48 @@ def extraction_error_category(output):
         return "network_error"
     if "requested format is not available" in output:
         return "format_unavailable"
+    if "failed to extract any player response" in output:
+        return "player_response_unavailable"
     return "other"
+
+
+def youtube_video_id(url):
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host == "youtu.be":
+        return parsed.path.strip("/").split("/", 1)[0] or None
+    if (
+        host == "youtube.com"
+        or host.endswith(".youtube.com")
+        or host == "youtube-nocookie.com"
+        or host.endswith(".youtube-nocookie.com")
+    ):
+        video_id = parse_qs(parsed.query).get("v", [None])[0]
+        if video_id:
+            return video_id
+        path_parts = parsed.path.strip("/").split("/")
+        if len(path_parts) > 1 and path_parts[0] in ("embed", "live", "shorts", "v"):
+            return path_parts[1]
+    return None
+
+
+def redact_diagnostic_url(match):
+    value = match.group(0)
+    trimmed = value.rstrip(".,;:)]")
+    suffix = value[len(trimmed):]
+    parsed = urlparse(trimmed)
+    if not parsed.hostname:
+        return "[URL]" + suffix
+    return f"{parsed.scheme}://{parsed.hostname}/[redacted]" + suffix
 
 
 def sanitized_error_detail(output, url):
     output = yt_dlp_error(output or "")
     output = output.replace(url, "[requested URL]")
     output = re.sub(r"https?://[^\s\"'<>]+", "[URL]", output)
+    video_id = youtube_video_id(url)
+    if video_id:
+        output = output.replace(video_id, "[video ID]")
     output = re.sub(
         r"(?im)\b(authorization|cookie|set-cookie)\s*:\s*[^\r\n]*",
         r"\1: [redacted]",
@@ -63,6 +96,42 @@ def sanitized_error_detail(output, url):
     error_lines = [line for line in lines if "error:" in line.lower()]
     detail = error_lines[-1] if error_lines else (lines[-1] if lines else "")
     return detail[-500:]
+
+
+def sanitized_verbose_diagnostics(output, url):
+    output = yt_dlp_error(output or "").replace(url, "[requested URL]")
+    output = re.sub(r"https?://[^\s\"'<>]+", redact_diagnostic_url, output)
+    video_id = youtube_video_id(url)
+    if video_id:
+        output = output.replace(video_id, "[video ID]")
+
+    details = []
+    relevant_markers = (
+        "yt-dlp version",
+        "[youtube]",
+        "player_client",
+        "requesting",
+        "http error",
+        "error:",
+        "warning:",
+    )
+    sensitive_markers = (
+        "authorization",
+        "cookie",
+        "command-line config",
+        "proxy",
+        "request headers",
+        "response headers",
+        "set-cookie",
+    )
+    for line in output.splitlines():
+        lowered = line.lower()
+        if any(marker in lowered for marker in sensitive_markers):
+            continue
+        if not any(marker in lowered for marker in relevant_markers):
+            continue
+        details.append(line[:300])
+    return details[-24:]
 
 
 def add_cors_headers(handler):
@@ -110,6 +179,7 @@ def run_yt_dlp(url, extra_args, request_id):
         sys.executable,
         "-m",
         "yt_dlp",
+        "--verbose",
         "--no-progress",
         "--force-ipv4",
         "--impersonate",
@@ -132,6 +202,7 @@ def run_yt_dlp(url, extra_args, request_id):
         attempt_fields = {
             "request_id": request_id,
             "yt_dlp_version": YT_DLP_VERSION,
+            "player_client": player_client or "default",
             "proxy_configured": bool(proxy),
             "proxy_used": bool(proxy and is_youtube),
         }
@@ -146,7 +217,7 @@ def run_yt_dlp(url, extra_args, request_id):
                 cwd=str(ROOT),
                 text=True,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
+                stderr=subprocess.PIPE,
                 timeout=600,
                 check=False,
             )
@@ -155,8 +226,14 @@ def run_yt_dlp(url, extra_args, request_id):
                 args=[],
                 returncode=124,
                 stdout="ERROR: yt-dlp extraction timed out",
+                stderr="",
             )
 
+        diagnostic_output = result.stderr or ""
+        if result.returncode:
+            result.stdout = "\n".join(
+                output for output in (result.stdout, result.stderr) if output
+            )
         succeeded = result.returncode == 0
         log_event(
             logging.INFO if succeeded else logging.ERROR,
@@ -165,11 +242,12 @@ def run_yt_dlp(url, extra_args, request_id):
             duration_ms=round((time.monotonic() - attempt_started) * 1000),
             error_category=None if succeeded else extraction_error_category(result.stdout or ""),
             error_detail=None if succeeded else sanitized_error_detail(result.stdout, url),
+            verbose_diagnostics=sanitized_verbose_diagnostics(diagnostic_output, url),
         )
         return result
 
     result = run()
-    if result.returncode and is_youtube and "Failed to extract any player response" in result.stdout:
+    if result.returncode and is_youtube and "Failed to extract any player response" in (result.stdout or ""):
         result = run("android")
     succeeded = result.returncode == 0
     log_event(
@@ -292,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.request_id,
             )
             if result.returncode:
-                json_response(self, 400, {"error": yt_dlp_error(result.stdout)})
+                json_response(self, 400, {"error": sanitized_error_detail(result.stdout, url)})
                 return
             try:
                 info = json.loads(result.stdout)
@@ -364,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.request_id,
                 )
                 if result.returncode:
-                    json_response(self, 400, {"error": yt_dlp_error(result.stdout)})
+                    json_response(self, 400, {"error": sanitized_error_detail(result.stdout, url)})
                     return
 
                 files = [path for path in temp_dir.iterdir() if path.is_file()]
