@@ -209,6 +209,8 @@
   <script>
     const statusEl = document.getElementById("status");
     const filesEl = document.getElementById("files");
+    const LOCAL_API_BASE = "http://127.0.0.1:8787";
+    let apiBase = window.location.origin === LOCAL_API_BASE ? "" : null;
     let busy = false;
 
     function setStatus(message, error=false) {
@@ -223,11 +225,22 @@
     }
 
     async function api(path, body) {
-      const response = await fetch(path, {
+      const options = {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(body)
-      });
+      };
+      let response;
+      if (apiBase === null) {
+        try {
+          response = await fetch(`${LOCAL_API_BASE}${path}`, options);
+          apiBase = LOCAL_API_BASE;
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+          apiBase = "";
+        }
+      }
+      if (!response) response = await fetch(`${apiBase}${path}`, options);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Request failed");
       return data;
@@ -314,7 +327,7 @@
         });
         for (const file of data.files) {
           const link = document.createElement("a");
-          link.href = file.url;
+          link.href = new URL(file.url, apiBase || window.location.origin).href;
           link.download = file.name;
           link.textContent = `${file.name} (${formatSize(file.size)})`;
           filesEl.append(link);

@@ -15,6 +15,14 @@ ROOT = Path(__file__).resolve().parents[1]
 UI_DIR = Path(__file__).resolve().parent
 DOWNLOAD_DIR = UI_DIR / "downloads"
 DOWNLOAD_DIR.mkdir(exist_ok=True)
+WEB_ORIGIN = os.environ.get("WEB_ORIGIN", "https://streampilot-eosin.vercel.app")
+
+
+def add_cors_headers(handler):
+    if handler.headers.get("Origin") == WEB_ORIGIN:
+        handler.send_header("Access-Control-Allow-Origin", WEB_ORIGIN)
+        handler.send_header("Access-Control-Allow-Private-Network", "true")
+        handler.send_header("Vary", "Origin")
 
 
 def json_response(handler, status, payload):
@@ -23,6 +31,7 @@ def json_response(handler, status, payload):
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(data)))
     handler.send_header("Cache-Control", "no-store")
+    add_cors_headers(handler)
     handler.end_headers()
     handler.wfile.write(data)
 
@@ -66,6 +75,18 @@ def validate_url(url):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_OPTIONS(self):
+        if self.headers.get("Origin") != WEB_ORIGIN:
+            self.send_error(403)
+            return
+        self.send_response(204)
+        add_cors_headers(self)
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_HEAD(self):
         if self.path == "/" or self.path == "/index.html":
             content = (UI_DIR / "StreamPilot.html").read_bytes()
@@ -81,6 +102,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(path.stat().st_size))
+                add_cors_headers(self)
                 self.end_headers()
                 return
         json_response(self, 404, {"error": "Not found"})
@@ -110,6 +132,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(name)}',
             )
             self.send_header("Content-Length", str(len(data)))
+            add_cors_headers(self)
             self.end_headers()
             self.wfile.write(data)
             return
