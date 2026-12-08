@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import http.client
 import ipaddress
 import json
 import logging
@@ -21,6 +22,9 @@ import yt_dlp
 ROOT = Path(__file__).resolve().parents[1]
 UI_DIR = Path(__file__).resolve().parent
 POT_PROVIDER_HOME = ROOT / "bgutil-ytdlp-pot-provider" / "server"
+POT_PROVIDER_PORT = 4416
+POT_PROVIDER_BASE_URL = f"http://127.0.0.1:{POT_PROVIDER_PORT}"
+POT_PROVIDER_READY = False
 DOWNLOAD_DIR = UI_DIR / "downloads"
 DOWNLOAD_DIR.mkdir(exist_ok=True)
 WEB_ORIGIN = os.environ.get("WEB_ORIGIN", "https://streampilot-eosin.vercel.app")
@@ -208,6 +212,109 @@ def validate_browser_cookie_configuration(host):
         )
 
 
+def stop_pot_provider(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def start_pot_provider():
+    entry_point = POT_PROVIDER_HOME / "src" / "main.ts"
+    node_modules = POT_PROVIDER_HOME / "node_modules"
+    if not entry_point.is_file() or not node_modules.is_dir():
+        log_event(
+            logging.WARNING,
+            "pot_provider_start_skipped",
+            error_category="provider_files_missing",
+        )
+        return None
+
+    deno = shutil.which("deno")
+    if not deno:
+        log_event(
+            logging.ERROR,
+            "pot_provider_start_failed",
+            error_category="runtime_missing",
+            error_detail="Deno executable was not found",
+        )
+        return None
+
+    command = [
+        deno,
+        "run",
+        "--allow-env",
+        "--allow-net",
+        f"--allow-ffi={node_modules}",
+        f"--allow-read={node_modules}",
+        str(entry_point),
+        "--host",
+        "127.0.0.1",
+    ]
+    provider_env = os.environ.copy()
+    provider_env.update({
+        "DENO_NO_PROMPT": "1",
+        "DENO_NO_UPDATE_CHECK": "1",
+        "FORCE_COLOR": "false",
+    })
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=str(POT_PROVIDER_HOME),
+            env=provider_env,
+        )
+    except OSError as error:
+        log_event(
+            logging.ERROR,
+            "pot_provider_start_failed",
+            error_category="process_start_error",
+            error_detail=error.strerror or type(error).__name__,
+        )
+        return None
+
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            log_event(
+                logging.ERROR,
+                "pot_provider_start_failed",
+                error_category="provider_process_exit",
+                exit_code=process.returncode,
+            )
+            return None
+        try:
+            with http.client.HTTPConnection(
+                "127.0.0.1", POT_PROVIDER_PORT, timeout=1
+            ) as connection:
+                connection.request("GET", "/ping")
+                response = connection.getresponse()
+                ping = json.loads(response.read()) if response.status == 200 else {}
+        except (OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError):
+            time.sleep(0.5)
+            continue
+
+        if isinstance(ping, dict) and ping.get("version"):
+            log_event(
+                logging.INFO,
+                "pot_provider_ready",
+                provider_version=ping["version"],
+            )
+            return process
+        time.sleep(0.5)
+
+    log_event(
+        logging.ERROR,
+        "pot_provider_start_failed",
+        error_category="provider_start_timeout",
+        error_detail="HTTP provider did not become ready within 90 seconds",
+    )
+    stop_pot_provider(process)
+    return None
+
+
 def run_yt_dlp(url, extra_args, request_id):
     extraction_started = time.monotonic()
     command_prefix = [
@@ -246,9 +353,7 @@ def run_yt_dlp(url, extra_args, request_id):
             "request_id": request_id,
             "yt_dlp_version": YT_DLP_VERSION,
             "player_client": player_client or "default",
-            "pot_provider_script_available": is_youtube and (
-                POT_PROVIDER_HOME / "src" / "generate_once.ts"
-            ).is_file(),
+            "pot_provider_http_server_ready": is_youtube and POT_PROVIDER_READY,
             "proxy_configured": bool(proxy),
             "proxy_used": bool(proxy and is_youtube),
         }
@@ -256,10 +361,10 @@ def run_yt_dlp(url, extra_args, request_id):
         command = command_prefix.copy()
         if player_client:
             command.extend(["--extractor-args", f"youtube:player_client={player_client}"])
-        if is_youtube:
+        if is_youtube and POT_PROVIDER_READY:
             command.extend([
                 "--extractor-args",
-                f"youtubepot-bgutilscript:server_home={POT_PROVIDER_HOME}",
+                f"youtubepot-bgutilhttp:base_url={POT_PROVIDER_BASE_URL}",
             ])
         if player_client in ("mweb", "web_safari"):
             command.extend(["--remote-components", "ejs:github"])
@@ -546,8 +651,14 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8787"))
     validate_browser_cookie_configuration(host)
     server = ThreadingHTTPServer((host, port), Handler)
+    pot_provider_process = start_pot_provider()
+    POT_PROVIDER_READY = pot_provider_process is not None
     print(f"StreamPilot: http://{host}:{port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        server.server_close()
+        if pot_provider_process is not None:
+            stop_pot_provider(pot_provider_process)

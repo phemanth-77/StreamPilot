@@ -1,9 +1,10 @@
 import importlib.util
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 
 BACKEND_PATH = Path(__file__).parents[1] / "StreamPilot.py"
@@ -96,15 +97,16 @@ class BackendLoggingTests(unittest.TestCase):
             ),
         )
         with patch.dict(backend.os.environ, {"YTDLP_PROXY": proxy}):
-            with patch.object(
-                backend.subprocess, "run", side_effect=[failed, failed, failed, failed, failed]
-            ) as run:
-                with self.assertLogs(backend.LOGGER, level="INFO") as captured:
-                    result = backend.run_yt_dlp(
-                        "https://www.youtube.com/watch?v=private-id",
-                        [],
-                        "request-123",
-                    )
+            with patch.object(backend, "POT_PROVIDER_READY", True):
+                with patch.object(
+                    backend.subprocess, "run", side_effect=[failed, failed, failed, failed, failed]
+                ) as run:
+                    with self.assertLogs(backend.LOGGER, level="INFO") as captured:
+                        result = backend.run_yt_dlp(
+                            "https://www.youtube.com/watch?v=private-id",
+                            [],
+                            "request-123",
+                        )
 
         events = [json.loads(record.getMessage()) for record in captured.records]
         event_names = [event["event"] for event in events]
@@ -125,9 +127,10 @@ class BackendLoggingTests(unittest.TestCase):
         self.assertEqual(primary_start["player_client"], "default")
         self.assertEqual(android_start["player_client"], "android")
         self.assertEqual(mweb_start["player_client"], "mweb")
+        self.assertTrue(primary_start["pot_provider_http_server_ready"])
         self.assertTrue(
             any(
-                "youtubepot-bgutilscript:server_home=" in argument
+                "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" in argument
                 for argument in run.call_args_list[4].args[0]
             )
         )
@@ -294,6 +297,35 @@ class BackendLoggingTests(unittest.TestCase):
         self.assertEqual(result.returncode, 127)
         self.assertEqual(events[-1]["error_category"], "process_start_error")
         self.assertIn("Could not start yt-dlp", events[-1]["error_detail"])
+
+    def test_pot_http_server_starts_and_waits_for_ping(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            server_home = Path(temp_dir)
+            (server_home / "src").mkdir()
+            (server_home / "node_modules").mkdir()
+            (server_home / "src" / "main.ts").touch()
+
+            process = Mock()
+            process.poll.return_value = None
+            response = Mock(status=200)
+            response.read.return_value = b'{"version":"2.0.2"}'
+            connection = MagicMock()
+            connection.__enter__.return_value = connection
+            connection.getresponse.return_value = response
+            with patch.object(backend, "POT_PROVIDER_HOME", server_home):
+                with patch.object(backend.shutil, "which", return_value="deno"):
+                    with patch.object(backend.subprocess, "Popen", return_value=process) as popen:
+                        with patch.object(
+                            backend.http.client, "HTTPConnection", return_value=connection
+                        ):
+                            with self.assertLogs(backend.LOGGER, level="INFO") as captured:
+                                started = backend.start_pot_provider()
+
+        self.assertIs(started, process)
+        command = popen.call_args.args[0]
+        self.assertIn(str(server_home / "src" / "main.ts"), command)
+        self.assertEqual(command[-2:], ["--host", "127.0.0.1"])
+        self.assertIn("pot_provider_ready", captured.output[0])
 
     def test_timeout_is_logged_without_command_arguments(self):
         proxy = "http://secret-user:secret-password@proxy.example:1234"
