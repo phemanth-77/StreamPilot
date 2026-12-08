@@ -265,7 +265,16 @@
         response = await fetch(`${window.location.origin}${path}`, options);
         apiBase = window.location.origin;
       }
-      const data = await response.json();
+      const responseText = await response.text();
+      let data;
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        const message = /<(!doctype|html|head|body)\b/i.test(responseText)
+          ? `The server returned an HTML error page (HTTP ${response.status}).`
+          : responseText.trim().slice(0, 240);
+        throw new Error(message || `The server returned an invalid response (HTTP ${response.status}).`);
+      }
       if (!response.ok) throw new Error(data.error || "Request failed");
       return data;
     }

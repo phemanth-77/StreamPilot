@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import ipaddress
 import json
 import logging
 import os
@@ -36,6 +37,8 @@ def extraction_error_category(output):
     output = output.lower()
     if "timed out" in output or "timeout" in output:
         return "timeout"
+    if "could not start yt-dlp" in output:
+        return "process_start_error"
     if "http error 429" in output or "too many requests" in output:
         return "rate_limited"
     if "http error 403" in output or "403 forbidden" in output:
@@ -181,6 +184,30 @@ def yt_dlp_error(output):
     return output[-4000:]
 
 
+def is_local_bind_address(host):
+    host = host.strip().lower()
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return not address.is_unspecified and (
+        address.is_loopback
+        or address.is_private
+        or address in ipaddress.ip_network("100.64.0.0/10")
+    )
+
+
+def validate_browser_cookie_configuration(host):
+    browser = os.environ.get("YTDLP_COOKIES_FROM_BROWSER", "").strip()
+    if browser and not is_local_bind_address(host):
+        raise RuntimeError(
+            "YTDLP_COOKIES_FROM_BROWSER requires HOST to be a loopback, "
+            "private, or Tailscale address"
+        )
+
+
 def run_yt_dlp(url, extra_args, request_id):
     extraction_started = time.monotonic()
     command_prefix = [
@@ -201,6 +228,9 @@ def run_yt_dlp(url, extra_args, request_id):
         or host == "youtube.com"
         or host.endswith(".youtube-nocookie.com")
     )
+    browser = os.environ.get("YTDLP_COOKIES_FROM_BROWSER", "").strip()
+    if browser and is_youtube:
+        command_prefix.extend(["--cookies-from-browser", browser])
     if proxy and is_youtube:
         command_prefix.extend(["--proxy", proxy])
 
@@ -208,6 +238,8 @@ def run_yt_dlp(url, extra_args, request_id):
         attempt = {
             "android": "android_fallback",
             "mweb": "mweb_fallback",
+            "ios": "ios_fallback",
+            "web_safari": "web_safari_fallback",
         }.get(player_client, "primary_extraction")
         attempt_started = time.monotonic()
         attempt_fields = {
@@ -229,7 +261,7 @@ def run_yt_dlp(url, extra_args, request_id):
                 "--extractor-args",
                 f"youtubepot-bgutilscript:server_home={POT_PROVIDER_HOME}",
             ])
-        if player_client == "mweb":
+        if player_client in ("mweb", "web_safari"):
             command.extend(["--remote-components", "ejs:github"])
         command.extend([*extra_args, url])
         try:
@@ -247,6 +279,13 @@ def run_yt_dlp(url, extra_args, request_id):
                 args=[],
                 returncode=124,
                 stdout="ERROR: yt-dlp extraction timed out",
+                stderr="",
+            )
+        except OSError as error:
+            result = subprocess.CompletedProcess(
+                args=[],
+                returncode=127,
+                stdout=f"ERROR: Could not start yt-dlp: {error}",
                 stderr="",
             )
 
@@ -268,17 +307,15 @@ def run_yt_dlp(url, extra_args, request_id):
         return result
 
     result = run()
-    if (
-        result.returncode
-        and is_youtube
-        and "Failed to extract any player response" in (result.stdout or "")
-    ):
-        result = run("android")
-        if (
+    for player_client in ("android", "mweb", "ios", "web_safari"):
+        if not (
             result.returncode
-            and "Failed to extract any player response" in (result.stdout or "")
+            and is_youtube
+            and extraction_error_category(result.stdout or "")
+            in ("http_403", "player_response_unavailable")
         ):
-            result = run("mweb")
+            break
+        result = run(player_client)
     succeeded = result.returncode == 0
     log_event(
         logging.INFO if succeeded else logging.ERROR,
@@ -507,6 +544,7 @@ if __name__ == "__main__":
     log_event(logging.INFO, "yt_dlp_version_detected", yt_dlp_version=YT_DLP_VERSION)
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8787"))
+    validate_browser_cookie_configuration(host)
     server = ThreadingHTTPServer((host, port), Handler)
     print(f"StreamPilot: http://{host}:{port}")
     try:

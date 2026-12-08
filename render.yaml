@@ -9,7 +9,11 @@ services:
       https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git
       bgutil-ytdlp-pot-provider &&
       cd bgutil-ytdlp-pot-provider/server &&
-      deno install --allow-scripts=npm:canvas --frozen
+      deno install --allow-scripts=npm:canvas --frozen &&
+      deno run --allow-env --allow-net --allow-ffi="$PWD/node_modules"
+      --allow-write="${XDG_CACHE_HOME:-$HOME/.cache}/bgutil-ytdlp-pot-provider"
+      --allow-read="${XDG_CACHE_HOME:-$HOME/.cache}/bgutil-ytdlp-pot-provider,$PWD/node_modules"
+      src/generate_once.ts --version
     startCommand: python StreamPilot/StreamPilot.py
     envVars:
       - key: HOST
